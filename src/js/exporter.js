@@ -37,7 +37,8 @@ export function sanitizeProjectData(d) {
               id: String(s.id || uid()),
               no: String(s.no ?? (si + 1)),
               name: String(s.name ?? ''),
-              role: validRoles.has(s.role) ? s.role : 'normal'
+              role: validRoles.has(s.role) ? s.role : 'normal',
+              ...(s.side ? { side: true } : {})
             }))
           : [];
         return {
@@ -192,7 +193,8 @@ export function buildProjectSvg(d) {
       const ly = t.y + (t.radius || 250) - 36;
       parts.push(`<text x="${t.x + t.w / 2}" y="${ly}" text-anchor="middle" font-family="Microsoft JhengHei, sans-serif" font-size="12" font-weight="bold" fill="#475569">${esc(t.name)}</text>`);
     } else {
-      parts.push(`<text x="${t.x + t.w / 2}" y="${t.y + t.h / 2 + 5}" text-anchor="middle" font-family="Microsoft JhengHei, sans-serif" font-size="14" font-weight="bold" fill="${t.type === 'classroom' ? '#1e293b' : '#6b4423'}">${esc(t.name)}</text>`);
+      const upright = rot === 180 ? ` transform="rotate(180, ${t.x + t.w / 2}, ${t.y + t.h / 2})"` : '';
+      parts.push(`<text${upright} x="${t.x + t.w / 2}" y="${t.y + t.h / 2 + 5}" text-anchor="middle" font-family="Microsoft JhengHei, sans-serif" font-size="14" font-weight="bold" fill="${t.type === 'classroom' ? '#1e293b' : '#6b4423'}">${esc(t.name)}</text>`);
     }
 
     const p = positions(t);

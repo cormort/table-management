@@ -48,7 +48,7 @@ export function buildTemplateData(key) {
     d.tables.push(t);
   } else if (key === 'negotiation') {
     d = roomCfg('雙邊談判座位配置表', 1200, 760);
-    const t1 = seatTable('甲方代表席', 'classroom', 0, 230, 8, 0, 'none', { w: 540, h: 55 });
+    const t1 = seatTable('甲方代表席', 'classroom', 0, 230, 8, 0, 'none', { w: 540, h: 55, rotation: 180 });
     const t2 = seatTable('乙方代表席', 'classroom', 0, 405, 8, 0, 'none', { w: 540, h: 55 });
     t1.x = t2.x = Math.round((d.roomW - t1.w) / 2);
     d.tables.push(t1, t2);
@@ -68,7 +68,7 @@ export function buildTemplateData(key) {
     d = roomCfg('考試／甄試座位配置表', 1400, 1000);
     for (let r = 0; r < 4; r++) {
       for (let c = 0; c < 6; c++) {
-        d.tables.push(seatTable(`${r + 1}排-${c + 1}號`, 'classroom', 95 + c * 205, 175 + r * 190, 1, 0, 'none', { w: 90, h: 50 }));
+        d.tables.push(seatTable(`${r + 1}排-${c + 1}號`, 'classroom', 143 + c * 205, 175 + r * 190, 1, 0, 'none', { w: 90, h: 50 }));
       }
     }
   } else if (key === 'workshop') {

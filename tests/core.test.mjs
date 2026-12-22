@@ -206,3 +206,32 @@ test('tableHitsRect follows arc seats and rotated tables, not the raw x/y/w/h bo
   assert.equal(tableHitsRect(rot, 110, 370, 140, 390), false); // 未旋轉外框的左端，實際為空白
   assert.equal(tableHitsRect(rot, 440, 80, 460, 100), true); // 旋轉後的上端
 });
+
+test('chairman on a side seat stays at the short edge, also after save and load', () => {
+  for (const key of ['boardroom', 'video']) {
+    const raw = buildTemplateData(key);
+    for (const t of [raw.tables[0], sanitizeProjectData(JSON.parse(JSON.stringify(raw))).tables[0]]) {
+      const chair = t.seats.find(s => s.role === 'chairman');
+      const q = positions(t)[chair.id];
+      assert.ok(q.x + 70 < t.w * 0.1 && q.y > 0 && q.y < t.h, `${key} chairman at ${q.x},${q.y}`);
+    }
+  }
+});
+
+test('table bodies never overlap in any template; exam desks keep a gap', () => {
+  for (const { key } of templateMeta.filter(m => m.key !== 'auditorium')) {
+    const ts = buildTemplateData(key).tables;
+    const gap = key === 'exam' ? 60 : 0;
+    ts.forEach((a, i) => ts.slice(i + 1).forEach(b => {
+      const apart = a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y;
+      assert.ok(apart, `${key}: ${a.name} / ${b.name}`);
+    }));
+  }
+});
+
+test('negotiation template seats the two parties on opposite outer sides', () => {
+  const [a, b] = buildTemplateData('negotiation').tables;
+  assert.equal(a.rotation, 180);
+  assert.equal(b.rotation || 0, 0);
+  assert.ok(a.y + a.h < b.y);
+});

@@ -2,6 +2,7 @@ import { esc, uid, clamp, parseNames, safeFileName, findDuplicateNames } from '.
 import {
   computeTableSize,
   makeSeats,
+  isSideSeat,
   positions,
   detectSeatOverlaps,
   tableFootprint,
@@ -298,6 +299,7 @@ function render() {
     } else {
       sh.innerHTML = `<span class="tableLabel">${esc(t.name)}<br><small style="font-weight:normal;opacity:0.85">${t.seats.length}席</small></span>`;
     }
+    if (t.rotation === 180) sh.firstChild.style.transform = 'rotate(180deg)'; // 桌名保持正向
     el.appendChild(sh);
 
     const p = positions(t);
@@ -623,8 +625,8 @@ function fillTableFields() {
   if (!t) return;
   if (t.type !== 'auditoriumRow') $('tableType').value = t.type;
   $('tableName').value = t.name;
-  $('seatCount').value = t.seats.filter(s => s.role !== 'side').length;
-  $('sideCount').value = t.seats.filter(s => s.role === 'side').length;
+  $('seatCount').value = t.seats.filter(s => !isSideSeat(s)).length;
+  $('sideCount').value = t.seats.filter(isSideSeat).length;
   $('chairPos').value = t.chair || 'none';
   $('tableRotation').value = t.rotation || 0;
 }
@@ -717,7 +719,11 @@ function updateTable() {
   const side = Math.max(0, +$('sideCount').value || 0);
   const chair = $('chairPos').value;
   const rotation = ((+$('tableRotation').value || 0) % 360 + 360) % 360;
-  const size = isArc ? { w: t.w, h: t.h } : computeTableSize(type, n, side);
+  const oldNormal = (t.seats || []).filter(s => !isSideSeat(s));
+  const oldSide = (t.seats || []).filter(isSideSeat);
+  // 桌型與席數沒變就保留原尺寸 (版型可能指定較寬的桌面)
+  const sameShape = type === t.type && n === oldNormal.length && side === oldSide.length;
+  const size = isArc || sameShape ? { w: t.w, h: t.h } : computeTableSize(type, n, side);
 
   t.name = $('tableName').value.trim() || t.name;
   t.type = type;
@@ -726,13 +732,11 @@ function updateTable() {
   t.rotation = rotation;
   t.chair = chair;
 
-  const oldNormal = (t.seats || []).filter(s => s.role !== 'side');
-  const oldSide = (t.seats || []).filter(s => s.role === 'side');
   const neu = makeSeats(n, side, chair, type);
   let nIdx = 0;
   let sIdx = 0;
   neu.forEach(s => {
-    if (s.role === 'side') {
+    if (isSideSeat(s)) {
       const prev = oldSide[sIdx++];
       if (prev) {
         s.name = prev.name;
@@ -802,6 +806,7 @@ function applySeat() {
   pushHistory();
   s.name = $('seatName').value.trim();
   s.no = $('seatNo').value.trim() || s.no;
+  s.side = isSideSeat(s); // 側邊加位改為主席時留在原位
   s.role = $('seatRole').value;
   render();
 }

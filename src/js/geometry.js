@@ -39,7 +39,8 @@ export function computeTableSize(type, normalCount, sideCount = 0, reqW = 0, req
   const sideRows = Math.ceil(sideCount / 2);
 
   if (type === 'classroom') {
-    minW = normalCount >= 2 ? Math.max(d.w, (normalCount + 1) * pitchX) : d.w;
+    // 單人桌若有指定寬度可小於標準寬，至少容納一席
+    minW = normalCount >= 2 ? Math.max(d.w, (normalCount + 1) * pitchX) : (reqW ? 80 : d.w);
     minH = Math.max(d.h, sideRows >= 1 ? (sideRows + 1) * pitchSideY : 0);
   } else if (type === 'rect') {
     const topCnt = Math.ceil(normalCount / 2);
@@ -74,6 +75,11 @@ export function computeTableSize(type, normalCount, sideCount = 0, reqW = 0, req
     w: Math.max(minW, Number(reqW) || 0),
     h: Math.max(minH, Number(reqH) || 0)
   };
+}
+
+// 是否坐在側邊加位：主席可能指定在側邊席位上，role 會變成 chairman，故另以 side 記錄
+export function isSideSeat(s) {
+  return s.role === 'side' || (s.role === 'chairman' && Boolean(s.side));
 }
 
 // 生成席位 (依桌型精準指定主席位索引)
@@ -116,15 +122,17 @@ export function makeSeats(n, side, chair, type = 'rect') {
       else if (chair === 'right') idx = Math.max(0, n - 1);
       else idx = Math.floor(n / 2);
     }
-    arr[Math.min(idx, arr.length - 1)].role = 'chairman';
+    const seat = arr[Math.min(idx, arr.length - 1)];
+    if (seat.role === 'side') seat.side = true;
+    seat.role = 'chairman';
   }
   return arr;
 }
 
 // 幾何位置與旋轉角度計算 (含圓桌/橢圓/講堂扇形旋轉)
 export function positions(t) {
-  const normal = t.seats.filter(s => s.role !== 'side');
-  const side = t.seats.filter(s => s.role === 'side');
+  const normal = t.seats.filter(s => !isSideSeat(s));
+  const side = t.seats.filter(isSideSeat);
   const pos = {};
 
   if (t.type === 'round' || t.type === 'oval') {

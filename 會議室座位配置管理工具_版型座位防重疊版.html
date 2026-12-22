@@ -961,7 +961,8 @@ function computeTableSize(type, normalCount, sideCount = 0, reqW = 0, reqH = 0) 
   const sideRows = Math.ceil(sideCount / 2);
 
   if (type === 'classroom') {
-    minW = normalCount >= 2 ? Math.max(d.w, (normalCount + 1) * pitchX) : d.w;
+    // 單人桌若有指定寬度可小於標準寬，至少容納一席
+    minW = normalCount >= 2 ? Math.max(d.w, (normalCount + 1) * pitchX) : (reqW ? 80 : d.w);
     minH = Math.max(d.h, sideRows >= 1 ? (sideRows + 1) * pitchSideY : 0);
   } else if (type === 'rect') {
     const topCnt = Math.ceil(normalCount / 2);
@@ -996,6 +997,11 @@ function computeTableSize(type, normalCount, sideCount = 0, reqW = 0, reqH = 0) 
     w: Math.max(minW, Number(reqW) || 0),
     h: Math.max(minH, Number(reqH) || 0)
   };
+}
+
+// 是否坐在側邊加位：主席可能指定在側邊席位上，role 會變成 chairman，故另以 side 記錄
+function isSideSeat(s) {
+  return s.role === 'side' || (s.role === 'chairman' && Boolean(s.side));
 }
 
 // 生成席位 (依桌型精準指定主席位索引)
@@ -1038,15 +1044,17 @@ function makeSeats(n, side, chair, type = 'rect') {
       else if (chair === 'right') idx = Math.max(0, n - 1);
       else idx = Math.floor(n / 2);
     }
-    arr[Math.min(idx, arr.length - 1)].role = 'chairman';
+    const seat = arr[Math.min(idx, arr.length - 1)];
+    if (seat.role === 'side') seat.side = true;
+    seat.role = 'chairman';
   }
   return arr;
 }
 
 // 幾何位置與旋轉角度計算 (含圓桌/橢圓/講堂扇形旋轉)
 function positions(t) {
-  const normal = t.seats.filter(s => s.role !== 'side');
-  const side = t.seats.filter(s => s.role === 'side');
+  const normal = t.seats.filter(s => !isSideSeat(s));
+  const side = t.seats.filter(isSideSeat);
   const pos = {};
 
   if (t.type === 'round' || t.type === 'oval') {
@@ -1345,7 +1353,7 @@ function buildTemplateData(key) {
     d.tables.push(t);
   } else if (key === 'negotiation') {
     d = roomCfg('雙邊談判座位配置表', 1200, 760);
-    const t1 = seatTable('甲方代表席', 'classroom', 0, 230, 8, 0, 'none', { w: 540, h: 55 });
+    const t1 = seatTable('甲方代表席', 'classroom', 0, 230, 8, 0, 'none', { w: 540, h: 55, rotation: 180 });
     const t2 = seatTable('乙方代表席', 'classroom', 0, 405, 8, 0, 'none', { w: 540, h: 55 });
     t1.x = t2.x = Math.round((d.roomW - t1.w) / 2);
     d.tables.push(t1, t2);
@@ -1365,7 +1373,7 @@ function buildTemplateData(key) {
     d = roomCfg('考試／甄試座位配置表', 1400, 1000);
     for (let r = 0; r < 4; r++) {
       for (let c = 0; c < 6; c++) {
-        d.tables.push(seatTable(`${r + 1}排-${c + 1}號`, 'classroom', 95 + c * 205, 175 + r * 190, 1, 0, 'none', { w: 90, h: 50 }));
+        d.tables.push(seatTable(`${r + 1}排-${c + 1}號`, 'classroom', 143 + c * 205, 175 + r * 190, 1, 0, 'none', { w: 90, h: 50 }));
       }
     }
   } else if (key === 'workshop') {
@@ -1482,7 +1490,8 @@ function sanitizeProjectData(d) {
               id: String(s.id || uid()),
               no: String(s.no ?? (si + 1)),
               name: String(s.name ?? ''),
-              role: validRoles.has(s.role) ? s.role : 'normal'
+              role: validRoles.has(s.role) ? s.role : 'normal',
+              ...(s.side ? { side: true } : {})
             }))
           : [];
         return {
@@ -1633,7 +1642,8 @@ function buildProjectSvg(d) {
       const ly = t.y + (t.radius || 250) - 36;
       parts.push(`<text x="${t.x + t.w / 2}" y="${ly}" text-anchor="middle" font-family="Microsoft JhengHei, sans-serif" font-size="12" font-weight="bold" fill="#475569">${esc(t.name)}</text>`);
     } else {
-      parts.push(`<text x="${t.x + t.w / 2}" y="${t.y + t.h / 2 + 5}" text-anchor="middle" font-family="Microsoft JhengHei, sans-serif" font-size="14" font-weight="bold" fill="${t.type === 'classroom' ? '#1e293b' : '#6b4423'}">${esc(t.name)}</text>`);
+      const upright = rot === 180 ? ` transform="rotate(180, ${t.x + t.w / 2}, ${t.y + t.h / 2})"` : '';
+      parts.push(`<text${upright} x="${t.x + t.w / 2}" y="${t.y + t.h / 2 + 5}" text-anchor="middle" font-family="Microsoft JhengHei, sans-serif" font-size="14" font-weight="bold" fill="${t.type === 'classroom' ? '#1e293b' : '#6b4423'}">${esc(t.name)}</text>`);
     }
 
     const p = positions(t);
@@ -1951,6 +1961,7 @@ function render() {
     } else {
       sh.innerHTML = `<span class="tableLabel">${esc(t.name)}<br><small style="font-weight:normal;opacity:0.85">${t.seats.length}席</small></span>`;
     }
+    if (t.rotation === 180) sh.firstChild.style.transform = 'rotate(180deg)'; // 桌名保持正向
     el.appendChild(sh);
 
     const p = positions(t);
@@ -2276,8 +2287,8 @@ function fillTableFields() {
   if (!t) return;
   if (t.type !== 'auditoriumRow') $('tableType').value = t.type;
   $('tableName').value = t.name;
-  $('seatCount').value = t.seats.filter(s => s.role !== 'side').length;
-  $('sideCount').value = t.seats.filter(s => s.role === 'side').length;
+  $('seatCount').value = t.seats.filter(s => !isSideSeat(s)).length;
+  $('sideCount').value = t.seats.filter(isSideSeat).length;
   $('chairPos').value = t.chair || 'none';
   $('tableRotation').value = t.rotation || 0;
 }
@@ -2370,7 +2381,11 @@ function updateTable() {
   const side = Math.max(0, +$('sideCount').value || 0);
   const chair = $('chairPos').value;
   const rotation = ((+$('tableRotation').value || 0) % 360 + 360) % 360;
-  const size = isArc ? { w: t.w, h: t.h } : computeTableSize(type, n, side);
+  const oldNormal = (t.seats || []).filter(s => !isSideSeat(s));
+  const oldSide = (t.seats || []).filter(isSideSeat);
+  // 桌型與席數沒變就保留原尺寸 (版型可能指定較寬的桌面)
+  const sameShape = type === t.type && n === oldNormal.length && side === oldSide.length;
+  const size = isArc || sameShape ? { w: t.w, h: t.h } : computeTableSize(type, n, side);
 
   t.name = $('tableName').value.trim() || t.name;
   t.type = type;
@@ -2379,13 +2394,11 @@ function updateTable() {
   t.rotation = rotation;
   t.chair = chair;
 
-  const oldNormal = (t.seats || []).filter(s => s.role !== 'side');
-  const oldSide = (t.seats || []).filter(s => s.role === 'side');
   const neu = makeSeats(n, side, chair, type);
   let nIdx = 0;
   let sIdx = 0;
   neu.forEach(s => {
-    if (s.role === 'side') {
+    if (isSideSeat(s)) {
       const prev = oldSide[sIdx++];
       if (prev) {
         s.name = prev.name;
@@ -2455,6 +2468,7 @@ function applySeat() {
   pushHistory();
   s.name = $('seatName').value.trim();
   s.no = $('seatNo').value.trim() || s.no;
+  s.side = isSideSeat(s); // 側邊加位改為主席時留在原位
   s.role = $('seatRole').value;
   render();
 }
