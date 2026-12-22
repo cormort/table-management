@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   findDuplicateNames
@@ -7,7 +8,11 @@ import {
 import {
   makeSeats,
   positions,
-  detectSeatOverlaps
+  detectSeatOverlaps,
+  tableFootprint,
+  tableHitsRect,
+  dragLimits,
+  clampGroupDelta
 } from '../src/js/geometry.js';
 import {
   seatTable,
@@ -138,4 +143,66 @@ test('rotated tables preserve rotation in sanitizeProjectData, SVG export, and S
 
   const svg = buildProjectSvg(sanitized);
   assert.ok(svg.includes(`rotate(90, ${t.x + t.w / 2}, ${t.y + t.h / 2})`));
+});
+
+test('built HTML contains every source line verbatim (build is fresh and not mangled)', () => {
+  const read = rel => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const html = read('../會議室座位配置管理工具_版型座位防重疊版.html');
+  const js = ['utils', 'geometry', 'templates', 'exporter', 'app']
+    .map(f => read(`../src/js/${f}.js`).replace(/^import\s[\s\S]*?from\s+'[^']+';$/gm, ''))
+    .join('\n');
+  for (const line of (js + '\n' + read('../src/styles/main.css')).split('\n')) {
+    assert.ok(html.includes(line.replace(/^export /, '')), `missing in built HTML: ${line}`);
+  }
+});
+
+test('tableFootprint offsets let rotated tables be laid side by side without overlap', () => {
+  const a = seatTable('A', 'rect', 0, 0, 16, 0, 'none', { rotation: 90 });
+  const b = seatTable('B', 'rect', 0, 0, 8);
+  let x = 50;
+  for (const t of [a, b]) {
+    const fp = tableFootprint(t);
+    t.x = Math.round(x + fp.padL);
+    t.y = Math.round(120 + fp.padT);
+    x += fp.totalW + 40;
+  }
+  assert.equal(detectSeatOverlaps([a, b]).size, 0);
+});
+
+test('SVG export drops control characters that are illegal in XML', () => {
+  const t = seatTable('桌', 'rect', 0, 0, 1);
+  t.seats[0].name = '王小明\u000b處長';
+  const svg = buildProjectSvg(sanitizeProjectData({ tables: [t] }));
+  assert.ok(svg.includes('王小明處長'));
+  assert.doesNotMatch(svg, /[\x00-\x08\x0B\x0C\x0E-\x1F]/);
+});
+
+test('dragLimits keeps rotated tables inside the room and lets oversized tables move', () => {
+  assert.deepEqual(dragLimits({ w: 220, h: 60 }, 1200, 800), { minX: 0, maxX: 980, minY: 0, maxY: 740 });
+  // 702x160 轉 90 度後外框為 160x702，四邊都要能貼齊場地
+  assert.deepEqual(dragLimits({ w: 702, h: 160, rotation: 90 }, 1200, 800), { minX: -271, maxX: 769, minY: 271, maxY: 369 });
+  const wide = dragLimits({ w: 1326, h: 60 }, 1200, 800);
+  assert.deepEqual([wide.minX, wide.maxX], [-926, 800]);
+});
+
+test('clampGroupDelta stops the whole group at the wall without collapsing it', () => {
+  const items = [
+    { obj: { w: 220, h: 60 }, ox: 100, oy: 200 },
+    { obj: { w: 390, h: 60 }, ox: 400, oy: 200 }
+  ];
+  assert.deepEqual(clampGroupDelta(items, -400, 10, 1200, 800), [-100, 10]);
+  assert.deepEqual(clampGroupDelta(items, 900, 0, 1200, 800), [410, 0]);
+});
+
+test('tableHitsRect follows arc seats and rotated tables, not the raw x/y/w/h box', () => {
+  const rows = buildTemplateData('auditorium').tables;
+  const last = rows[4];
+  const midY = last.y + last.radius;
+  const hits = rows.filter(t => tableHitsRect(t, 700, midY - 10, 800, midY + 10));
+  assert.deepEqual(hits.map(t => t.name), [last.name]);
+  assert.equal(rows.filter(t => tableHitsRect(t, 700, 106, 800, 128)).length, 0);
+
+  const rot = seatTable('R', 'rect', 100, 300, 16, 0, 'none', { rotation: 90 });
+  assert.equal(tableHitsRect(rot, 110, 370, 140, 390), false); // 未旋轉外框的左端，實際為空白
+  assert.equal(tableHitsRect(rot, 440, 80, 460, 100), true); // 旋轉後的上端
 });

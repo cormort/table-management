@@ -1,5 +1,6 @@
 export function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({
+  // 先移除 XML 不允許的控制字元，否則 SVG／PNG 匯出會整個失敗
+  return String(s ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '').replace(/[&<>"']/g, c => ({
     '&': '&amp;',
     '<': '&lt;',
     '>': '&gt;',

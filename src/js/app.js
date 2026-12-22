@@ -4,7 +4,11 @@ import {
   makeSeats,
   positions,
   detectSeatOverlaps,
-  tableFootprint
+  tableFootprint,
+  tableHitsRect,
+  rotatedBox,
+  dragLimits,
+  clampGroupDelta
 } from './geometry.js';
 import {
   seatTable,
@@ -179,8 +183,20 @@ function swapSeats(tid1, sid1, tid2, sid2) {
   const tmpName = s1.name;
   s1.name = s2.name;
   s2.name = tmpName;
+  if (selectedSeat === sid1) $('seatName').value = s1.name;
+  else if (selectedSeat === sid2) $('seatName').value = s2.name;
   render();
   showToast('已對調席位姓名。');
+}
+
+// 輸入法選字中的按鍵 (Safari 以 keyCode 229 表示)
+function isImeKey(e) {
+  return e.isComposing || e.keyCode === 229;
+}
+
+function paintSeat(se, t, s) {
+  se.innerHTML = `<span class="no">${esc(s.no)}</span><span class="name">${esc(s.name || '空席')}</span>`;
+  se.title = `${t.name}｜${s.no}號席${s.name ? '：' + s.name : ''}（雙擊快編／拖曳對調）`;
 }
 
 function openInlineSeatEditor(se, tid, sid) {
@@ -192,6 +208,7 @@ function openInlineSeatEditor(se, tid, sid) {
   inp.value = s.name || '';
   inp.placeholder = '姓名';
   se.innerHTML = '';
+  se.draggable = false; // 編輯中拖選文字不可變成拖曳席位
   se.appendChild(inp);
   inp.focus();
   inp.select();
@@ -206,12 +223,18 @@ function openInlineSeatEditor(se, tid, sid) {
       s.name = nextVal;
       if (selectedSeat === sid) $('seatName').value = nextVal;
     }
-    render();
+    // 只更新此席位：blur 可能發生在拖曳或點擊他桌的途中，整頁重繪會移除操作中的元素
+    se.draggable = true;
+    paintSeat(se, t, s);
+    refreshOverlapMarkers();
+    applySearchHighlight(false);
+    saveLocal();
   };
   inp.onclick = e => e.stopPropagation();
   inp.onpointerdown = e => e.stopPropagation();
   inp.onkeydown = e => {
     e.stopPropagation();
+    if (isImeKey(e)) return;
     if (e.key === 'Enter') commit(true);
     else if (e.key === 'Escape') commit(false);
   };
@@ -290,8 +313,7 @@ function render() {
       se.style.left = q.x + 'px';
       se.style.top = q.y + 'px';
       se.style.transform = `rotate(${q.rotation || 0}deg)`;
-      se.innerHTML = `<span class="no">${esc(s.no)}</span><span class="name">${esc(s.name || '空席')}</span>`;
-      se.title = `${t.name}｜${s.no}號席${s.name ? '：' + s.name : ''}（雙擊快編／拖曳對調）`;
+      paintSeat(se, t, s);
 
       se.onpointerdown = e => e.stopPropagation();
       se.onclick = e => {
@@ -304,6 +326,7 @@ function render() {
       };
       se.ondragstart = e => {
         e.stopPropagation();
+        if (e.target !== se) return; // 快編輸入框內的文字拖曳
         dragSeatInfo = { tid: t.id, sid: s.id };
         se.classList.add('dragging');
         if (e.dataTransfer) {
@@ -379,6 +402,7 @@ function startDrag(e, id, kind) {
     }
     selectedSeat = null;
     selectedStruct = null;
+    fillTableFields();
     syncSelectionUI();
     return;
   }
@@ -392,6 +416,7 @@ function startDrag(e, id, kind) {
       selectedTable = id;
       selectedSeat = null;
       selectedStruct = null;
+      fillTableFields();
       syncSelectionUI();
       obj = tables.find(x => x.id === id);
       if (!layoutLocked) {
@@ -458,6 +483,15 @@ roomWrap.addEventListener('pointerdown', e => {
   }
 });
 
+// 單軸對齊：起點、中心、終點任一相差 6px 內即吸附
+function alignAxis(pos, size, otherPos, otherSize) {
+  for (const f of [0, 0.5, 1]) {
+    const line = otherPos + otherSize * f;
+    if (Math.abs(pos + size * f - line) <= 6) return { pos: line - size * f, line };
+  }
+  return null;
+}
+
 window.addEventListener('pointermove', e => {
   if (marquee) {
     const rect = room.getBoundingClientRect();
@@ -495,19 +529,17 @@ window.addEventListener('pointermove', e => {
       gdx = Math.round((drag.ox + dx) / 10) * 10 - drag.ox;
       gdy = Math.round((drag.oy + dy) / 10) * 10 - drag.oy;
     }
+    [gdx, gdy] = clampGroupDelta(drag.group, gdx, gdy, rw, rh);
     drag.group.forEach(item => {
-      const mx = Math.max(0, rw - (item.obj.w || 0));
-      const my = Math.max(0, rh - (item.obj.h || 0));
-      item.curX = clamp(item.ox + gdx, 0, mx);
-      item.curY = clamp(item.oy + gdy, 0, my);
+      item.curX = item.ox + gdx;
+      item.curY = item.oy + gdy;
       item.el.style.left = item.curX + 'px';
       item.el.style.top = item.curY + 'px';
     });
     return;
   }
 
-  const maxX = Math.max(0, rw - (drag.obj.w || 0));
-  const maxY = Math.max(0, rh - (drag.obj.h || 0));
+  const lim = dragLimits(drag.obj, rw, rh);
   let nx = Math.round(drag.ox + dx);
   let ny = Math.round(drag.oy + dy);
   if (snapToGrid) {
@@ -518,38 +550,24 @@ window.addEventListener('pointermove', e => {
   // 與其他桌位或講台邊緣／中心對齊輔助線
   let guideX = null;
   let guideY = null;
-  const w = drag.obj.w || 0;
-  const h = drag.obj.h || 0;
+  const box = rotatedBox(drag.obj);
   const targets = [stageConfig, ...tables.filter(t => t !== drag.obj)];
   for (const other of targets) {
-    const ow = other.w || 0;
-    const oh = other.h || 0;
+    const ob = rotatedBox(other);
     if (guideX === null) {
-      if (Math.abs(nx - other.x) <= 6) { nx = other.x; guideX = other.x; }
-      else if (Math.abs((nx + w / 2) - (other.x + ow / 2)) <= 6) {
-        nx = Math.round(other.x + ow / 2 - w / 2);
-        guideX = Math.round(other.x + ow / 2);
-      } else if (Math.abs((nx + w) - (other.x + ow)) <= 6) {
-        nx = Math.round(other.x + ow - w);
-        guideX = Math.round(other.x + ow);
-      }
+      const hit = alignAxis(nx + box.dx, box.w, other.x + ob.dx, ob.w);
+      if (hit) { nx = Math.round(hit.pos - box.dx); guideX = Math.round(hit.line); }
     }
     if (guideY === null) {
-      if (Math.abs(ny - other.y) <= 6) { ny = other.y; guideY = other.y; }
-      else if (Math.abs((ny + h / 2) - (other.y + oh / 2)) <= 6) {
-        ny = Math.round(other.y + oh / 2 - h / 2);
-        guideY = Math.round(other.y + oh / 2);
-      } else if (Math.abs((ny + h) - (other.y + oh)) <= 6) {
-        ny = Math.round(other.y + oh - h);
-        guideY = Math.round(other.y + oh);
-      }
+      const hit = alignAxis(ny + box.dy, box.h, other.y + ob.dy, ob.h);
+      if (hit) { ny = Math.round(hit.pos - box.dy); guideY = Math.round(hit.line); }
     }
     if (guideX !== null && guideY !== null) break;
   }
   showAlignGuides(guideX, guideY);
 
-  drag.curX = clamp(nx, 0, maxX);
-  drag.curY = clamp(ny, 0, maxY);
+  drag.curX = clamp(nx, lim.minX, lim.maxX);
+  drag.curY = clamp(ny, lim.minY, lim.maxY);
   drag.el.style.left = drag.curX + 'px';
   drag.el.style.top = drag.curY + 'px';
 });
@@ -564,13 +582,14 @@ function finishDrag() {
     if (marquee.moved) {
       selectedTables.clear();
       tables.forEach(t => {
-        if (t.x < x2 && t.x + t.w > x1 && t.y < y2 && t.y + t.h > y1) {
-          selectedTables.add(t.id);
-        }
+        if (tableHitsRect(t, x1, y1, x2, y2)) selectedTables.add(t.id);
       });
       selectedTable = [...selectedTables][0] || null;
-      if (selectedTable) selectTable(selectedTable, true);
-      else syncSelectionUI();
+      if (selectedTable) {
+        fillTableFields();
+        switchTab('tab-table');
+      }
+      syncSelectionUI();
     }
     marquee = null;
   }
@@ -598,6 +617,18 @@ function finishDrag() {
 window.addEventListener('pointerup', finishDrag);
 window.addEventListener('pointercancel', finishDrag);
 
+// 側欄桌位欄位一律跟著 selectedTable，避免「更新選取桌位」套用到他桌的舊值
+function fillTableFields() {
+  const t = tables.find(x => x.id === selectedTable);
+  if (!t) return;
+  if (t.type !== 'auditoriumRow') $('tableType').value = t.type;
+  $('tableName').value = t.name;
+  $('seatCount').value = t.seats.filter(s => s.role !== 'side').length;
+  $('sideCount').value = t.seats.filter(s => s.role === 'side').length;
+  $('chairPos').value = t.chair || 'none';
+  $('tableRotation').value = t.rotation || 0;
+}
+
 // 選取切換
 function selectTable(id, skipRender = false) {
   selectedTable = id;
@@ -605,14 +636,8 @@ function selectTable(id, skipRender = false) {
   if (id) selectedTables.add(id);
   selectedSeat = null;
   selectedStruct = null;
-  const t = tables.find(x => x.id === id);
-  if (t) {
-    if (t.type !== 'auditoriumRow') $('tableType').value = t.type;
-    $('tableName').value = t.name;
-    $('seatCount').value = t.seats.filter(s => s.role !== 'side').length;
-    $('sideCount').value = t.seats.filter(s => s.role === 'side').length;
-    $('chairPos').value = t.chair || 'none';
-    $('tableRotation').value = t.rotation || 0;
+  if (tables.some(x => x.id === id)) {
+    fillTableFields();
     switchTab('tab-table');
   }
   if (skipRender) syncSelectionUI();
@@ -632,9 +657,10 @@ function selectSeat(tid, sid) {
     $('seatRole').value = s.role;
     $('seatNo').value = s.no;
   }
+  fillTableFields();
   switchTab('tab-seat');
   syncSelectionUI();
-  $('seatName').focus();
+  $('seatName').focus({ preventScroll: true }); // 窄版面捲動會讓雙擊的第二下落空
   $('seatName').select();
 }
 
@@ -725,7 +751,13 @@ function updateTable() {
   render();
 }
 
+function blockedByLock() {
+  if (layoutLocked) showToast('🔒 配置已鎖定，請先解除鎖定。');
+  return layoutLocked;
+}
+
 function rotateSelectedTables(deg = 90) {
+  if (blockedByLock()) return;
   const ids = selectedTables.size ? [...selectedTables] : (selectedTable ? [selectedTable] : []);
   if (!ids.length) return alert('請先點選欲旋轉的桌位！');
   pushHistory();
@@ -950,7 +982,7 @@ window.addEventListener('keydown', e => {
     document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show'));
     return;
   }
-  if (isEditing) return;
+  if (isEditing || document.querySelector('.modal.show')) return;
 
   const mod = e.ctrlKey || e.metaKey;
   const keyLower = e.key.toLowerCase();
@@ -963,12 +995,13 @@ window.addEventListener('keydown', e => {
       redo();
     }
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (selectedSeat) return; // 正在處理單一席位，不可連整張桌一起刪
     if (selectedTable || selectedTables.size) {
       e.preventDefault();
-      deleteTable();
+      if (!blockedByLock()) deleteTable();
     } else if (selectedStruct && selectedStruct !== 'stage') {
       e.preventDefault();
-      deleteStruct();
+      if (!blockedByLock()) deleteStruct();
     }
   }
 });
@@ -1132,6 +1165,7 @@ $('batchToAllTables').onclick = () => {
 
 // 自動防重疊流式排列既有常規桌
 function autoArrange() {
+  if (blockedByLock()) return;
   pushHistory();
   const roomW = +$('roomW').value || 1200;
   const marginX = 50;
@@ -1297,6 +1331,7 @@ $('confirmClear').onclick = () => {
 };
 
 $('centerStage').onclick = () => {
+  if (blockedByLock()) return;
   pushHistory();
   const rw = +$('roomW').value || 1200;
   stageConfig.x = Math.round((rw - stageConfig.w) / 2);
@@ -1322,7 +1357,7 @@ $('printBtn').onclick = () => window.print();
 
 ['seatName', 'seatNo'].forEach(id => {
   $(id).addEventListener('keydown', e => {
-    if (e.key === 'Enter' && selectedSeat) {
+    if (e.key === 'Enter' && selectedSeat && !isImeKey(e)) {
       e.preventDefault();
       applySeat();
     }

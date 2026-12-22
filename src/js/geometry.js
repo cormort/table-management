@@ -1,4 +1,4 @@
-import { uid } from './utils.js';
+import { uid, clamp } from './utils.js';
 
 // 桌型標準預設尺寸
 export function dims(type) {
@@ -266,23 +266,20 @@ export function rotatePoint(px, py, cx, cy, deg) {
   return [cx + dx * c - dy * s, cy + dx * s + dy * c];
 }
 
-export function detectSeatOverlaps(tableList) {
-  const boxes = [];
-  (tableList || []).forEach(t => {
-    const p = positions(t);
-    const tRot = t.rotation || 0;
-    const tcx = t.x + t.w / 2;
-    const tcy = t.y + t.h / 2;
-    t.seats.forEach(s => {
-      const q = p[s.id];
-      if (!q) return;
-      const [cx, cy] = rotatePoint(t.x + q.x + 35, t.y + q.y + 18, tcx, tcy, tRot);
-      boxes.push({
-        id: s.id,
-        box: seatAxesCorners(cx, cy, 33.5, 16.5, (q.rotation || 0) + tRot)
-      });
-    });
+function seatBoxes(t) {
+  const p = positions(t);
+  const tRot = t.rotation || 0;
+  const tcx = t.x + t.w / 2;
+  const tcy = t.y + t.h / 2;
+  return t.seats.filter(s => p[s.id]).map(s => {
+    const q = p[s.id];
+    const [cx, cy] = rotatePoint(t.x + q.x + 35, t.y + q.y + 18, tcx, tcy, tRot);
+    return { id: s.id, box: seatAxesCorners(cx, cy, 33.5, 16.5, (q.rotation || 0) + tRot) };
   });
+}
+
+export function detectSeatOverlaps(tableList) {
+  const boxes = (tableList || []).flatMap(seatBoxes);
 
   const overlapping = new Set();
   for (let i = 0; i < boxes.length; i++) {
@@ -329,10 +326,55 @@ export function tableFootprint(t) {
     minY = Math.min(minY, scy - hh);
     maxY = Math.max(maxY, scy + hh);
   });
+  // 旋轉後 minX / minY 可能大於 0，pad 需允許負值才能貼齊實際外框
   return {
-    padL: Math.max(0, -minX),
-    padT: Math.max(0, -minY),
+    padL: -minX,
+    padT: -minY,
     totalW: Math.ceil(maxX - minX),
     totalH: Math.ceil(maxY - minY)
   };
+}
+
+// 框選矩形是否碰到桌面或任一席位 (弧形排的桌面只是細長佔位條，僅以席位判定)
+export function tableHitsRect(t, x1, y1, x2, y2) {
+  const rect = seatAxesCorners((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, 0);
+  const boxes = seatBoxes(t).map(b => b.box);
+  if (t.type !== 'auditoriumRow') {
+    boxes.push(seatAxesCorners(t.x + t.w / 2, t.y + t.h / 2, t.w / 2, t.h / 2, t.rotation));
+  }
+  return boxes.some(b => boxesOverlapSAT(rect, b));
+}
+
+// 物件本體 (不含席位) 旋轉後的外接框，dx / dy 為相對於 x / y 的位移
+export function rotatedBox(o) {
+  const rad = (o.rotation || 0) * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  const w = o.w * c + o.h * s;
+  const h = o.w * s + o.h * c;
+  return { dx: (o.w - w) / 2, dy: (o.h - h) / 2, w, h };
+}
+
+// 拖曳時 x / y 的允許範圍；比場地還大的物件至少保留 400px 在場內，仍可左右移動
+export function dragLimits(o, roomW, roomH) {
+  const b = rotatedBox(o);
+  const axis = (size, offset, room) => {
+    const keep = size > room ? Math.min(size, 400) : size;
+    const min = Math.round(keep - size - offset);
+    return [min, Math.max(min, Math.round(room - keep - offset))];
+  };
+  const [minX, maxX] = axis(b.w, b.dx, roomW);
+  const [minY, maxY] = axis(b.h, b.dy, roomH);
+  return { minX, maxX, minY, maxY };
+}
+
+// 群組拖曳：以共同位移限制在場內，保持各桌相對位置
+export function clampGroupDelta(items, dx, dy, roomW, roomH) {
+  const lims = items.map(it => dragLimits(it.obj, roomW, roomH));
+  const lo = (key, o) => Math.min(0, Math.max(...items.map((it, i) => lims[i][key] - it[o])));
+  const hi = (key, o) => Math.max(0, Math.min(...items.map((it, i) => lims[i][key] - it[o])));
+  return [
+    clamp(dx, lo('minX', 'ox'), hi('maxX', 'ox')),
+    clamp(dy, lo('minY', 'oy'), hi('maxY', 'oy'))
+  ];
 }

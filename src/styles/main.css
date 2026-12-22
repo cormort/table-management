@@ -172,7 +172,8 @@ textarea { min-height: 70px; resize: vertical; }
   border: 1px solid #cbd5e1;
   border-radius: 6px;
 }
-.status { margin-left: auto; font-size: 13px; color: #475569; font-weight: 600; }
+/* 固定基準寬度：換行與否不隨文字長度改變，避免畫布在點擊途中上下跳動 */
+.status { flex: 1 1 600px; min-width: 0; text-align: right; font-size: 13px; color: #475569; font-weight: 600; }
 
 #roomWrap {
   flex: 1;
@@ -346,11 +347,12 @@ textarea { min-height: 70px; resize: vertical; }
 .seat.side { background: #fef3c7; border-color: #d97706; color: #92400e; }
 .seat.vip { background: #f3e8ff; border-color: #7e22ce; color: #581c87; }
 .seat.selected { outline: 3px solid #16a34a !important; z-index: 25; }
+/* 順序即優先權：重複 < 重疊 < 搜尋命中 */
+.seat.duplicate { box-shadow: 0 0 0 2px #f59e0b; }
 .seat.overlap { box-shadow: 0 0 0 2px #ef4444, 0 2px 6px rgba(239,68,68,0.35); }
 .seat.dragging { opacity: 0.45; }
 .seat.drop-target { outline: 3px dashed #2563a6 !important; transform: scale(1.06); z-index: 27; }
 .seat.match { box-shadow: 0 0 0 3px #10b981, 0 0 12px rgba(16,185,129,0.5); z-index: 26; }
-.seat.duplicate { box-shadow: 0 0 0 2px #f59e0b; }
 .seat-inline-input {
   width: 64px;
   padding: 2px 4px;
@@ -451,6 +453,12 @@ textarea { min-height: 70px; resize: vertical; }
 .preview-stat b { display:block; color:var(--navy); font-size:14px; }
 .preview-stat small { color:#64748b; font-size:10px; }
 .template-empty { grid-column:1/-1; padding:32px; text-align:center; color:#64748b; }
+/* 窄版側欄在畫布上方：分頁疊在同一格維持固定高度，切換分頁時畫布才不會跳動 */
+@media (max-width:1100px) {
+  .panel { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; }
+  .tab-content { display:block; visibility:hidden; grid-area:2/1; }
+  .tab-content.active { visibility:visible; }
+}
 @media (max-width:1100px) { .app { grid-template-columns:1fr; } .panel { position:static; max-height:none; } .template-layout { grid-template-columns:1fr; } .template-preview { order:-1; } }
 @media (max-width:700px) { header { align-items:flex-start; flex-direction:column; gap:10px; } .template-grid { grid-template-columns:1fr; } .template-toolbar { grid-template-columns:1fr; } }
 

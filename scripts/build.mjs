@@ -31,9 +31,10 @@ const jsChunks = jsOrder.map(file => {
 
 const bundledJs = `(() => {\n${jsChunks.join('\n\n')}\n})();`;
 
+// 用函式回傳取代值，避免原始碼中的 $& 等樣式被 replace 展開
 const output = template
-  .replace('/* {{STYLE}} */', css)
-  .replace('/* {{SCRIPT}} */', bundledJs);
+  .replace('/* {{STYLE}} */', () => css)
+  .replace('/* {{SCRIPT}} */', () => bundledJs);
 
 fs.writeFileSync(outPath, output, 'utf8');
 console.log(`Built ${path.basename(outPath)} (${output.split('\n').length} lines)`);
